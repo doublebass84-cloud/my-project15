@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advanced Vision Assistant</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+    <style>
+        body { margin: 0; text-align: center; background: #0f172a; color: white; font-family: sans-serif; overflow: hidden; }
+        #webcam-container { width: 100%; height: 65vh; background: #000; display: flex; justify-content: center; align-items: center; }
+        canvas { width: 100% !important; height: auto !important; max-height: 100%; object-fit: cover; }
+        #info { height: 35vh; display: flex; align-items: center; justify-content: center; font-size: 1.8rem; font-weight: bold; background: #1e293b; border-top: 5px solid #10b981; padding: 20px; word-break: keep-all; }
+        .danger { border-top-color: #ef4444 !important; color: #ef4444; }
+    </style>
+</head>
+<body>
+    <div id="webcam-container"></div>
+    <div id="info">카메라 연결 중...</div>
+
+    <script>
+        const URL = "https://teachablemachine.withgoogle.com/models/evw4CriFx/";
+        let model, webcam, maxPredictions;
+        let lastMsg = "";
+        let lastSpeakTime = 0;
+
+        async function init() {
+            try {
+                // 1. 웹캠 먼저 설정 (화면이 멈추지 않게 하기 위함)
+                const flip = false; 
+                webcam = new tmImage.Webcam(window.innerWidth, window.innerHeight * 0.65, flip); 
+                await webcam.setup({ facingMode: "environment" }); 
+                await webcam.play();
+                document.getElementById("webcam-container").appendChild(webcam.canvas);
+                
+                document.getElementById("info").innerText = "모델 불러오는 중 (잠시만 기다려주세요)...";
+
+                // 2. 모델 로딩 (별도 실행)
+                model = await tmImage.load(URL + "model.json", URL + "metadata.json");
+                maxPredictions = model.getTotalClasses();
+                
+                document.getElementById("info").innerText = "분석 시작";
+                speak("시스템이 준비되었습니다.");
+
+                // 3. 루프 시작
+                window.requestAnimationFrame(loop);
+            } catch (e) {
+                console.error(e);
+                document.getElementById("info").innerText = "에러: " + e.message;
+            }
+        }
+
+        async function loop() {
+            webcam.update(); 
+            await predict();
+            window.requestAnimationFrame(loop);
+        }
+
+        async function predict() {
+            // 모델이 로드되지 않았으면 예측 건너뜀
+            if (!model) return;
+
+            const prediction = await model.predict(webcam.canvas);
+            let topResult = { className: "", probability: 0 };
+            
+            for (let i = 0; i < maxPredictions; i++) {
+                if (prediction[i].probability > topResult.probability) {
+                    topResult = prediction[i];
+                }
+            }
+
+            if (topResult.probability > 0.85) {
+                processState(topResult.className);
+            }
+        }
+
+        function processState(className) {
+            let currentMsg = "길을 찾는 중입니다.";
+            const infoDiv = document.getElementById("info");
+
+            if (className === "blinker greenlight") {
+                currentMsg = "초록불입니다. 건너가셔도 좋습니다.";
+                infoDiv.classList.remove("danger");
+            } else if (className === "blinker redlight") {
+                currentMsg = "빨간불입니다. 정지하세요.";
+                infoDiv.classList.add("danger");
+                if (navigator.vibrate) navigator.vibrate(200);
+            } else if (className === "surround crosswalk") {
+                currentMsg = "횡단보도 끝에 도착했습니다. 보도로 올라가세요.";
+                infoDiv.classList.remove("danger");
+            }
+
+            const now = Date.now();
+            if (currentMsg !== lastMsg || now - lastSpeakTime > 4000) {
+                infoDiv.innerText = currentMsg;
+                speak(currentMsg);
+                lastMsg = currentMsg;
+                lastSpeakTime = now;
+            }
+        }
+
+        function speak(text) {
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'ko-KR';
+            window.speechSynthesis.speak(utterance);
+        }
+
+        // 페이지 로드 후 실행
+        window.addEventListener("load", init);
+    </script>
+</body>
+</html>
